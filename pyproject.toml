@@ -1,0 +1,21 @@
+[project]
+name = "read-aloud"
+version = "0.1.0"
+description = "Highlight text anywhere, press Win+Y, and hear it read aloud offline with Kokoro."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "kokoro-onnx",
+    "numpy",
+    "sounddevice",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
