@@ -14,6 +14,9 @@ Runs fully offline.
 
 Markdown symbols (`**`, `#`, backticks, list dashes, links) are removed before
 reading, and code blocks are skipped. Your clipboard is restored after each press.
+In Windows Terminal (and classic consoles) no keys are sent at all: the selection
+is read through UI Automation, because any copy key with nothing selected would
+interrupt the running program (for example Claude Code).
 English only (Kokoro has no Thai voice).
 
 ## How it works

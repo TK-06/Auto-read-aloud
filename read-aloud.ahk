@@ -47,22 +47,60 @@ CopySelection() {
     ; Win+Ctrl+C, which toggles Windows' colour filter.
     KeyWait("LWin", "T1")
     KeyWait("RWin", "T1")
+    ; In a terminal, any copy key with nothing selected reaches the running
+    ; program as an interrupt (it stopped Claude Code), so send no keys there:
+    ; read the selection through UI Automation instead.
+    if IsTerminal()
+        return TerminalSelection()
     saved := ClipboardAll()
     text := ""
     try {
         A_Clipboard := ""
-        ; In Windows Terminal, Ctrl+C with nothing selected would interrupt the
-        ; running program (e.g. Claude Code); Ctrl+Shift+C only ever copies.
-        if WinActive("ahk_exe WindowsTerminal.exe")
-            Send("^+c")
-        else
-            Send("^c")
+        Send("^c")
         if ClipWait(0.4)
             text := A_Clipboard
     } finally {
         A_Clipboard := saved
     }
     return text
+}
+
+IsTerminal() {
+    return WinActive("ahk_exe WindowsTerminal.exe") || WinActive("ahk_class ConsoleWindowClass")
+}
+
+; Selected text of the focused terminal via UI Automation TextPattern, or "".
+TerminalSelection() {
+    static uia := ComObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", "{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}")
+    try {
+        ComCall(8, uia, "ptr*", &el := 0)                    ; GetFocusedElement
+        el := ComValue(13, el)
+        ComCall(16, el, "int", 10014, "ptr*", &pat := 0)     ; GetCurrentPattern(UIA_TextPatternId)
+        if !pat {
+            Tip("Could not read the terminal selection")
+            return ""
+        }
+        textPattern := ComObjQuery(ComValue(13, pat), "{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}") ; IUIAutomationTextPattern
+        ComCall(5, textPattern, "ptr*", &ranges := 0)        ; GetSelection
+        if !ranges
+            return ""
+        ranges := ComValue(13, ranges)
+        ComCall(3, ranges, "int*", &count := 0)              ; get_Length
+        text := ""
+        loop count {
+            ComCall(4, ranges, "int", A_Index - 1, "ptr*", &range := 0) ; GetElement
+            range := ComValue(13, range)
+            ComCall(12, range, "int", -1, "ptr*", &bstr := 0) ; GetText(-1)
+            if bstr {
+                text .= StrGet(bstr, "UTF-16")
+                DllCall("oleaut32\SysFreeString", "ptr", bstr)
+            }
+        }
+        return Trim(text, " `t`r`n")
+    } catch as e {
+        Tip("Could not read the terminal selection: " e.Message, 3000)
+        return ""
+    }
 }
 
 ; POST the text to the speaker. Returns its answer, or "" if it is unreachable.
