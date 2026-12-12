@@ -21,6 +21,8 @@ from speaker.textprep import clean_markdown, split_sentences
 
 log = logging.getLogger(__name__)
 
+AHEAD = 3  # synthesized sentences kept ready ahead of playback
+
 
 class Player:
     def __init__(self, synth: Callable[[str], np.ndarray], sample_rate: int):
@@ -49,6 +51,7 @@ class Player:
                 return "paused"
             if self._state == "paused" and (not cleaned or cleaned == self._text):
                 self._state = "playing"
+                self._cond.notify_all()  # wake the synth thread
                 return "resumed"
             if not cleaned:
                 return "empty"
@@ -83,6 +86,7 @@ class Player:
                 if self._offset >= len(head):
                     self._chunks.popleft()
                     self._offset = 0
+                    self._cond.notify_all()  # room for the synth thread
             if not self._chunks and self._pending == 0:
                 self._state = "idle"
                 self._text = ""
@@ -102,6 +106,12 @@ class Player:
         while True:
             generation, sentence = self._jobs.get()
             with self._cond:
+                # Stay only a few sentences ahead of playback, and do no work
+                # while paused, so long selections do not fill memory or CPU.
+                while generation == self._generation and (
+                    self._state == "paused" or len(self._chunks) >= AHEAD
+                ):
+                    self._cond.wait()
                 if generation != self._generation:
                     continue  # text was replaced; drop stale work
             try:

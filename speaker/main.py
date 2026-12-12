@@ -5,7 +5,10 @@ Run with:  .venv\\Scripts\\pythonw.exe -m speaker.main   (from the repo folder)
 
 import logging
 import sys
+import threading
+import time
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -19,8 +22,58 @@ SPEED = 1.0
 LANG = "en-us"
 SAMPLE_RATE = 24000
 GAP_SECONDS = 0.2  # silence between sentences
+STALL_SECONDS = 2.0  # no audio callback for this long while playing = dead stream
 
 log = logging.getLogger("read-aloud")
+
+
+class AudioOutput:
+    """Owns the sound-card stream and reopens it if it dies or stalls
+    (device unplugged, Bluetooth dropped, error in the callback)."""
+
+    def __init__(
+        self,
+        read_frames: Callable[[int], np.ndarray],
+        get_state: Callable[[], str],
+        stream_factory: Callable[[Callable], object],
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self._read_frames = read_frames
+        self._get_state = get_state
+        self._factory = stream_factory
+        self._clock = clock
+        self._last_callback = clock()
+        self._stream = None
+        self._open()
+
+    def _callback(self, outdata, frames, time_info, status) -> None:
+        self._last_callback = self._clock()
+        try:
+            outdata[:, 0] = self._read_frames(frames)
+        except Exception:
+            outdata.fill(0)
+            log.exception("audio callback failed")
+
+    def _open(self) -> None:
+        self._stream = self._factory(self._callback)
+        self._last_callback = self._clock()
+
+    def check(self) -> None:
+        stalled = (
+            self._get_state() == "playing"
+            and self._clock() - self._last_callback > STALL_SECONDS
+        )
+        if getattr(self._stream, "active", False) and not stalled:
+            return
+        log.warning("audio stream %s; reopening", "stalled" if stalled else "stopped")
+        try:
+            self._stream.close()
+        except Exception:
+            log.exception("closing audio stream failed")
+        try:
+            self._open()
+        except Exception:
+            log.exception("reopening audio stream failed; will retry")
 
 
 def main() -> None:
@@ -31,20 +84,26 @@ def main() -> None:
     )
     try:
         run()
-    except Exception:
-        log.exception("speaker crashed")
-        sys.exit(1)
+    except BaseException:
+        # pythonw has no console, so the log is the only place an error shows.
+        log.exception("speaker stopped")
+        raise
 
 
 def run() -> None:
+    if not MODEL_FILE.exists() or not VOICES_FILE.exists():
+        raise SystemExit("Model files missing: run  uv run python scripts/download_models.py")
+
     import sounddevice as sd
     from kokoro_onnx import Kokoro
 
     from speaker.player import Player
     from speaker.server import PORT, make_server
 
-    if not MODEL_FILE.exists() or not VOICES_FILE.exists():
-        raise SystemExit("Model files missing: run  uv run python scripts/download_models.py")
+    # Bind first: if another speaker already owns the port this fails at once,
+    # before a second copy of the model is loaded.
+    server = make_server(None, PORT)
+    threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
 
     log.info("loading Kokoro model")
     kokoro = Kokoro(str(MODEL_FILE), str(VOICES_FILE))
@@ -60,13 +119,19 @@ def run() -> None:
 
     player = Player(synth, SAMPLE_RATE)
 
-    def callback(outdata, frames, time_info, status) -> None:
-        outdata[:, 0] = player.read_frames(frames)
+    def open_stream(callback):
+        stream = sd.OutputStream(
+            samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=callback
+        )
+        stream.start()
+        return stream
 
-    server = make_server(player, PORT)
-    with sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=callback):
-        log.info("listening on 127.0.0.1:%d with voice %s", PORT, VOICE)
-        server.serve_forever()
+    output = AudioOutput(player.read_frames, lambda: player.state, open_stream)
+    server.player = player
+    log.info("listening on 127.0.0.1:%d with voice %s", PORT, VOICE)
+    while True:
+        time.sleep(1)
+        output.check()
 
 
 if __name__ == "__main__":

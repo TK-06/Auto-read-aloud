@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 
 from speaker.player import Player
@@ -15,7 +17,10 @@ def drain(player: Player, block: int = 64, limit: int = 100_000) -> np.ndarray:
     for _ in range(limit):
         if player.state == "idle":
             break
-        chunks.append(player.read_frames(block))
+        frames = player.read_frames(block)
+        if not frames.any():
+            time.sleep(0.001)  # synth thread is still preparing the next sentence
+        chunks.append(frames)
     return np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
 
 
@@ -68,6 +73,41 @@ def test_finishes_to_idle():
     audio = drain(p)
     assert p.state == "idle"
     assert np.count_nonzero(audio) == len("Hi.") * 10
+
+
+def test_synthesis_stays_a_few_sentences_ahead():
+    calls = []
+
+    def synth(sentence: str) -> np.ndarray:
+        calls.append(sentence)
+        return np.full(100, 0.5, np.float32)
+
+    p = Player(synth, RATE)
+    p.handle(" ".join(f"Sentence {i}." for i in range(20)))
+    import time
+
+    time.sleep(0.5)  # nothing is reading audio
+    assert len(calls) <= 4
+    drain(p)
+    assert len(calls) == 20
+
+
+def test_no_synthesis_while_paused():
+    calls = []
+
+    def synth(sentence: str) -> np.ndarray:
+        calls.append(sentence)
+        return np.full(100, 0.5, np.float32)
+
+    p = Player(synth, RATE)
+    p.handle("One. Two. Three. Four. Five. Six.")
+    p.handle("")  # pause straight away
+    import time
+
+    time.sleep(0.3)
+    paused_calls = len(calls)
+    time.sleep(0.3)
+    assert len(calls) == paused_calls <= 4
 
 
 def test_markdown_only_text_is_empty():

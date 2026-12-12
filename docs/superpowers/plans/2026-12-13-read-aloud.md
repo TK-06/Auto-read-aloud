@@ -10,7 +10,7 @@
 
 **Spec:** `DESIGN.md`
 
-**Git:** the user does all commits. Implementers do not run `git add`/`git commit`; each task ends with "ready for the user to commit".
+**Git:** remote `origin` = https://github.com/TK-06/Auto-read-aloud.git, branch `main`. The user allowed committing and pushing freely in this repo: each task ends with a commit and `git push` (where a step says "Ready for the user to commit", commit and push instead).
 
 ## Global Constraints
 

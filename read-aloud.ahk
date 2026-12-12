@@ -15,7 +15,7 @@ SPEAKER_CMD := '"' A_ScriptDir '\.venv\Scripts\pythonw.exe" -m speaker.main'
 global gBusy := false
 global gLastLaunch := 0
 
-if !SpeakerHealthy()
+if !SpeakerRunning()
     StartSpeaker()
 
 #y:: OnHotkey()
@@ -30,6 +30,10 @@ OnHotkey() {
         result := SendToSpeaker(text)
         if (result = "empty")
             Tip("Nothing highlighted")
+        else if (result = "loading")
+            Tip("The voice is still loading, try again in a few seconds")
+        else if (result = "toolong")
+            Tip("Selection is too long to read")
         else if (result = "")
             SpeakerDown()
     } finally {
@@ -68,23 +72,27 @@ SendToSpeaker(text) {
         req.SetTimeouts(500, 500, 3000, 3000)
         req.Open("POST", SPEAKER_URL "/toggle", false)
         req.SetRequestHeader("Content-Type", "text/plain; charset=utf-8")
+        req.SetRequestHeader("X-Read-Aloud", "1")
         if (text = "")
             req.Send()
         else
             req.Send(Utf8Bytes(text))
+        if (req.Status = 413)
+            return "toolong"
         return req.Status = 200 ? Trim(req.ResponseText) : ""
     } catch {
         return ""
     }
 }
 
-SpeakerHealthy() {
+; True if a speaker answers /health, whether ready ("ok") or still loading.
+SpeakerRunning() {
     try {
         req := ComObject("WinHttp.WinHttpRequest.5.1")
         req.SetTimeouts(300, 300, 1000, 1000)
         req.Open("GET", SPEAKER_URL "/health", false)
         req.Send()
-        return req.Status = 200 && Trim(req.ResponseText) = "ok"
+        return req.Status = 200
     } catch {
         return false
     }
@@ -92,7 +100,7 @@ SpeakerHealthy() {
 
 SpeakerDown() {
     global gLastLaunch
-    if (A_TickCount - gLastLaunch < 20000) {
+    if (A_TickCount - gLastLaunch < 20000 || SpeakerRunning()) {
         Tip("The speaker is still starting, try again in a few seconds")
         return
     }
