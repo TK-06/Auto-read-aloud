@@ -1,8 +1,11 @@
 """Tiny local HTTP API for the hotkey script. Listens on 127.0.0.1 only."""
 
+import logging
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from speaker.player import Player
+
+log = logging.getLogger("read-aloud.server")
 
 HOST = "127.0.0.1"
 PORT = 47321
@@ -34,7 +37,9 @@ def make_server(player: Player, port: int = PORT) -> ThreadingHTTPServer:
                 self._reply(413, "too large")
                 return
             text = self.rfile.read(length).decode("utf-8", errors="replace")
-            self._reply(200, player.handle(text))
+            result = player.handle(text)
+            log.info("toggle: %d chars -> %s", len(text), result)
+            self._reply(200, result)
 
         def log_message(self, format: str, *args) -> None:  # keep the log quiet
             pass

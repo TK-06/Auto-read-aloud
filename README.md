@@ -1,0 +1,56 @@
+# Auto Read Aloud
+
+Highlight text anywhere in Windows, press **Win+Y**, and hear it read aloud by
+[Kokoro](https://github.com/thewh1teagle/kokoro-onnx) with the `am_puck` voice.
+Runs fully offline.
+
+| You press Win+Y when…                         | It…                     |
+|-----------------------------------------------|-------------------------|
+| nothing is playing and text is highlighted    | reads it                |
+| it is reading                                 | pauses                  |
+| it is paused, same text or nothing highlighted | resumes                 |
+| it is paused and you highlighted new text     | reads the new text      |
+| nothing is playing and nothing is highlighted | shows "Nothing highlighted" |
+
+Markdown symbols (`**`, `#`, backticks, list dashes, links) are removed before
+reading, and code blocks are skipped. Your clipboard is restored after each press.
+English only (Kokoro has no Thai voice).
+
+## How it works
+
+- `read-aloud.ahk` (AutoHotkey v2) owns the Win+Y shortcut. It copies the
+  selection, sends it to the speaker, and restores your clipboard. It starts the
+  speaker if it is not running.
+- `speaker/` (Python) keeps Kokoro loaded and plays audio. It listens only on
+  `127.0.0.1:47321`, so nothing outside this computer can reach it.
+  Logs go to `read-aloud.log`.
+
+## Setup (one time)
+
+Requires [AutoHotkey v2](https://www.autohotkey.com/) and [uv](https://docs.astral.sh/uv/).
+
+```powershell
+uv sync
+uv run python scripts/download_models.py   # ~350 MB into models/
+```
+
+Start it now by double-clicking `read-aloud.ahk`. To start it at every login,
+create a shortcut in the Startup folder (`Win+R`, `shell:startup`) with:
+
+- Target: `"C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe" "<this folder>\read-aloud.ahk"`
+- Start in: `<this folder>`
+
+## Customising
+
+- Voice / speed: `VOICE` and `SPEED` in `speaker/main.py`
+  (other voices: `af_heart`, `am_michael`, `bm_george`, …). Restart the speaker after changing.
+- Shortcut: the `#y::` line in `read-aloud.ahk` (`#` = Win, `^` = Ctrl, `+` = Shift, `!` = Alt).
+
+To restart the speaker, end the `pythonw.exe` running `speaker.main` in Task
+Manager; the next Win+Y starts it again.
+
+## Tests
+
+```powershell
+uv run pytest
+```
