@@ -12,6 +12,8 @@ from typing import Callable
 
 import numpy as np
 
+from speaker.textprep import split_by_script
+
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "models"
 MODEL_FILE = MODELS / "kokoro-v1.0.onnx"
@@ -25,6 +27,66 @@ GAP_SECONDS = 0.2  # silence between sentences
 STALL_SECONDS = 2.0  # no audio callback for this long while playing = dead stream
 
 log = logging.getLogger("read-aloud")
+
+Speak = Callable[[str], np.ndarray]
+
+
+def run_at_full_speed() -> bool:
+    """Stop Windows from slowing this process down.
+
+    Windows treats a windowless background process as unimportant and runs it
+    in "efficiency mode", which made synthesis about twice as slow: speech
+    started late and paused between sentences. Returns True on success.
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    class ThrottlingState(ctypes.Structure):
+        _fields_ = [
+            ("Version", ctypes.c_ulong),
+            ("ControlMask", ctypes.c_ulong),
+            ("StateMask", ctypes.c_ulong),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.SetProcessInformation.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong
+    ]
+    kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    process = kernel32.GetCurrentProcess()
+    # Version 1, we control execution speed (0x1), and its throttling is off (0).
+    state = ThrottlingState(1, 0x1, 0)
+    process_power_throttling = 4
+    unthrottled = kernel32.SetProcessInformation(
+        process, process_power_throttling, ctypes.byref(state), ctypes.sizeof(state)
+    )
+    above_normal = kernel32.SetPriorityClass(process, 0x8000)
+    return bool(unthrottled and above_normal)
+
+
+def make_synth(english: Speak, thai: Speak | None, gap_samples: int) -> Speak:
+    """Build the sentence synthesizer: Thai runs go to the Thai voice, the rest
+    to Kokoro, joined into one clip with a short silence after it."""
+    gap = np.zeros(gap_samples, np.float32)
+
+    def synth(sentence: str) -> np.ndarray:
+        parts = []
+        for lang, piece in split_by_script(sentence):
+            speak = thai if lang == "th" else english
+            if speak is None:
+                continue
+            audio = np.asarray(speak(piece), np.float32).reshape(-1)
+            peak = float(np.abs(audio).max()) if audio.size else 0.0
+            if peak > 0.95:  # Kokoro can exceed 1.0, which would distort
+                audio = audio * (0.95 / peak)
+            parts.append(audio)
+        if not parts:
+            return np.zeros(0, np.float32)
+        return np.concatenate([*parts, gap])
+
+    return synth
 
 
 class AudioOutput:
@@ -99,6 +161,12 @@ def run() -> None:
 
     from speaker.player import Player
     from speaker.server import PORT, make_server
+    from speaker.thai_voice import load_thai_voice
+
+    if run_at_full_speed():
+        log.info("Windows power throttling off")
+    else:
+        log.warning("could not turn off Windows power throttling; speech may be slow")
 
     # Bind first: if another speaker already owns the port this fails at once,
     # before a second copy of the model is loaded.
@@ -107,16 +175,11 @@ def run() -> None:
 
     log.info("loading Kokoro model")
     kokoro = Kokoro(str(MODEL_FILE), str(VOICES_FILE))
-    gap = np.zeros(int(SAMPLE_RATE * GAP_SECONDS), np.float32)
 
-    def synth(sentence: str) -> np.ndarray:
-        audio, _ = kokoro.create(sentence, voice=VOICE, speed=SPEED, lang=LANG)
-        audio = np.asarray(audio, np.float32)
-        peak = float(np.abs(audio).max()) if audio.size else 0.0
-        if peak > 0.95:  # Kokoro can exceed 1.0, which would distort
-            audio *= 0.95 / peak
-        return np.concatenate([audio, gap])
+    def english(text: str) -> np.ndarray:
+        return kokoro.create(text, voice=VOICE, speed=SPEED, lang=LANG)[0]
 
+    synth = make_synth(english, load_thai_voice(SAMPLE_RATE), int(SAMPLE_RATE * GAP_SECONDS))
     player = Player(synth, SAMPLE_RATE)
 
     def open_stream(callback):

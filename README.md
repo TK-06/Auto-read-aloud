@@ -17,14 +17,23 @@ reading, and code blocks are skipped. Your clipboard is restored after each pres
 In Windows Terminal (and classic consoles) no keys are sent at all: the selection
 is read through UI Automation, because any copy key with nothing selected would
 interrupt the running program (for example Claude Code).
-English only (Kokoro has no Thai voice).
+
+Thai is read too. Kokoro has no Thai voice, so Thai text goes to the Thai voice
+built into Windows (Microsoft Pattara, also offline). Mixed text switches voices
+mid-sentence. If Windows has no Thai voice, Thai text is skipped; add one in
+Settings > Time & language > Speech > Add voices.
+
+The speaker asks Windows not to run it in "efficiency mode". Without that,
+Windows ran it at about half speed, so speech started late and paused between
+sentences.
 
 ## How it works
 
 - `read-aloud.ahk` (AutoHotkey v2) owns the Win+Y shortcut. It copies the
   selection, sends it to the speaker, and restores your clipboard. It starts the
   speaker if it is not running.
-- `speaker/` (Python) keeps Kokoro loaded and plays audio. It listens only on
+- `speaker/` (Python) keeps Kokoro loaded and plays audio (Thai through the
+  Windows speech API, `speaker/thai_voice.py`). It listens only on
   `127.0.0.1:47321`, so nothing outside this computer can reach it.
   Logs go to `read-aloud.log`.
 

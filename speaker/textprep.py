@@ -75,6 +75,32 @@ def _chunk(sentence: str) -> list[str]:
     return parts
 
 
+def _script(ch: str) -> str | None:
+    if "฀" <= ch <= "๿":
+        return "th"
+    if ch.isalpha():
+        return "en"
+    return None  # spaces, digits, punctuation: belong to whatever run they are in
+
+
+def split_by_script(text: str) -> list[tuple[str, str]]:
+    """Split text into runs of Thai ("th") and everything else ("en"),
+    so each run can go to a voice that speaks it."""
+    runs: list[tuple[str, str]] = []
+    lang: str | None = None
+    start = 0
+    for i, ch in enumerate(text):
+        script = _script(ch)
+        if script is None or script == lang:
+            continue
+        if lang is not None:
+            runs.append((lang, text[start:i]))
+            start = i
+        lang = script
+    runs.append((lang or "en", text[start:]))
+    return [(lang, piece.strip()) for lang, piece in runs if piece.strip()]
+
+
 def split_sentences(text: str) -> list[str]:
     """Split text into sentences (and lines), each at most MAX_CHUNK characters."""
     sentences: list[str] = []

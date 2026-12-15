@@ -1,4 +1,28 @@
-from speaker.textprep import clean_markdown, split_sentences
+from speaker.textprep import clean_markdown, split_by_script, split_sentences
+
+
+def test_split_by_script_mixed_thai_and_english():
+    assert split_by_script("ผมใช้ Claude Code ทุกวัน.") == [
+        ("th", "ผมใช้"),
+        ("en", "Claude Code"),
+        ("th", "ทุกวัน."),
+    ]
+
+
+def test_split_by_script_english_only():
+    assert split_by_script("Hello, world 42.") == [("en", "Hello, world 42.")]
+
+
+def test_split_by_script_numbers_and_symbols_stay_with_their_run():
+    assert split_by_script("1. ราคา 100 บาท") == [("th", "1. ราคา 100 บาท")]
+
+
+def test_split_by_script_blank_is_empty():
+    assert split_by_script("   ") == []
+
+
+def test_markdown_cleaning_keeps_thai():
+    assert clean_markdown("## หัวข้อ\n- **ตัวหนา** ครับ") == "หัวข้อ.\nตัวหนา ครับ."
 
 
 def test_strips_emphasis_headings_code_and_bullets():

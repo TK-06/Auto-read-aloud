@@ -8,6 +8,11 @@ dependencies = [
     "kokoro-onnx",
     "numpy",
     "sounddevice",
+    "winrt-runtime>=4.2.1",
+    "winrt-windows-foundation>=4!10.0.28000.3231",
+    "winrt-windows-foundation-collections>=4!10.0.28000.3231",
+    "winrt-windows-media-speechsynthesis>=4!10.0.28000.3231",
+    "winrt-windows-storage-streams>=4!10.0.28000.3231",
 ]
 
 [dependency-groups]

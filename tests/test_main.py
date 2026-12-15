@@ -1,8 +1,63 @@
+import ctypes
 import logging
+import sys
 
+import numpy as np
 import pytest
 
 from speaker import main as speaker_main
+
+
+def _recorder(calls, lang, value, length):
+    def speak(text):
+        calls.append((lang, text))
+        return np.full(length, value, np.float32)
+
+    return speak
+
+
+def test_synth_sends_thai_and_english_to_their_own_voices():
+    calls = []
+    synth = speaker_main.make_synth(
+        _recorder(calls, "en", 0.5, 10), _recorder(calls, "th", 0.25, 5), gap_samples=3
+    )
+    audio = synth("ผมใช้ Claude ทุกวัน")
+    assert calls == [("th", "ผมใช้"), ("en", "Claude"), ("th", "ทุกวัน")]
+    assert len(audio) == 5 + 10 + 5 + 3
+    assert not audio[-3:].any()  # silence gap at the end
+
+
+def test_synth_limits_loud_audio():
+    synth = speaker_main.make_synth(
+        _recorder([], "en", 2.0, 10), None, gap_samples=0
+    )
+    assert np.abs(synth("Loud")).max() <= 0.95 + 1e-6
+
+
+def test_synth_skips_thai_when_windows_has_no_thai_voice():
+    calls = []
+    synth = speaker_main.make_synth(_recorder(calls, "en", 0.5, 10), None, gap_samples=3)
+    assert calls == [] and synth("สวัสดี").size == 0
+    synth("สวัสดี Claude")
+    assert calls == [("en", "Claude")]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_run_at_full_speed_turns_off_windows_throttling():
+    assert speaker_main.run_at_full_speed() is True
+
+    class State(ctypes.Structure):
+        _fields_ = [("Version", ctypes.c_ulong), ("ControlMask", ctypes.c_ulong), ("StateMask", ctypes.c_ulong)]
+
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetCurrentProcess.restype = ctypes.c_void_p
+    k32.GetProcessInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+    k32.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    process = k32.GetCurrentProcess()
+    state = State(1, 0, 0)
+    assert k32.GetProcessInformation(process, 4, ctypes.byref(state), ctypes.sizeof(state))
+    assert state.ControlMask & 1 and not state.StateMask & 1  # speed throttling off
+    assert k32.GetPriorityClass(process) == 0x8000  # above normal
 
 
 def test_missing_model_is_logged(tmp_path, monkeypatch, caplog):
