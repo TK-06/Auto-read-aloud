@@ -1,3 +1,4 @@
+import logging
 import time
 
 import numpy as np
@@ -75,39 +76,80 @@ def test_finishes_to_idle():
     assert np.count_nonzero(audio) == len("Hi.") * 10
 
 
-def test_synthesis_stays_a_few_sentences_ahead():
-    calls = []
-
+def _seconds_synth(calls: list, seconds: float):
     def synth(sentence: str) -> np.ndarray:
         calls.append(sentence)
-        return np.full(100, 0.5, np.float32)
+        return np.full(int(RATE * seconds), 0.5, np.float32)
 
-    p = Player(synth, RATE)
-    p.handle(" ".join(f"Sentence {i}." for i in range(20)))
-    import time
+    return synth
 
+
+def _numbered(count: int) -> str:
+    return " ".join(f"Sentence {i}." for i in range(count))
+
+
+def test_synthesis_stays_about_30_seconds_ahead():
+    calls = []
+    p = Player(_seconds_synth(calls, 10), RATE)
+    p.handle(_numbered(20))
     time.sleep(0.5)  # nothing is reading audio
-    assert len(calls) <= 4
-    drain(p)
+    assert len(calls) == 3
+    drain(p, block=RATE)
     assert len(calls) == 20
+
+
+def test_short_sentences_are_all_prepared_ahead():
+    calls = []
+    p = Player(_seconds_synth(calls, 1), RATE)
+    p.handle(_numbered(20))  # 20 s of audio: all of it fits in the buffer
+    assert p.wait_synth_idle(2)
+    assert len(calls) == 20
+
+
+def test_synthesis_restarts_before_a_long_clip_ends():
+    calls = []
+    p = Player(_seconds_synth(calls, 40), RATE)
+    p.handle(_numbered(3))
+    time.sleep(0.3)
+    assert len(calls) == 1
+    p.read_frames(15 * RATE)  # 25 s of the first clip are left
+    time.sleep(0.3)
+    assert len(calls) == 2
 
 
 def test_no_synthesis_while_paused():
     calls = []
-
-    def synth(sentence: str) -> np.ndarray:
-        calls.append(sentence)
-        return np.full(100, 0.5, np.float32)
-
-    p = Player(synth, RATE)
-    p.handle("One. Two. Three. Four. Five. Six.")
+    p = Player(_seconds_synth(calls, 10), RATE)
+    p.handle(_numbered(6))
     p.handle("")  # pause straight away
-    import time
-
     time.sleep(0.3)
     paused_calls = len(calls)
     time.sleep(0.3)
-    assert len(calls) == paused_calls <= 4
+    assert len(calls) == paused_calls <= 3
+
+
+def test_running_out_of_audio_is_logged_without_the_text(caplog):
+    def synth(sentence: str) -> np.ndarray:
+        if "Secret" in sentence:
+            time.sleep(0.3)
+        return np.full(100, 0.5, np.float32)
+
+    caplog.set_level(logging.INFO)
+    p = Player(synth, RATE)
+    p.handle("One. Secret two.")
+    drain(p)
+    assert "first audio after" in caplog.text
+    assert "ran out of audio" in caplog.text
+    assert "Secret" not in caplog.text
+
+
+def test_no_dry_log_when_audio_is_ready_in_time(caplog):
+    caplog.set_level(logging.INFO)
+    p = Player(fake_synth, RATE)
+    p.handle("One. Two.")
+    assert p.wait_synth_idle(2)
+    drain(p)
+    assert "ran out of audio" not in caplog.text
 
 
 def test_markdown_only_text_is_empty():

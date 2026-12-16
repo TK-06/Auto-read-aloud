@@ -7,6 +7,7 @@ import logging
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -70,14 +71,23 @@ def make_synth(english: Speak, thai: Speak | None, gap_samples: int) -> Speak:
     """Build the sentence synthesizer: Thai runs go to the Thai voice, the rest
     to Kokoro, joined into one clip with a short silence after it."""
     gap = np.zeros(gap_samples, np.float32)
+    pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="thai")
 
     def synth(sentence: str) -> np.ndarray:
         parts = []
-        for lang, piece in split_by_script(sentence):
-            speak = thai if lang == "th" else english
-            if speak is None:
+        runs = split_by_script(sentence)
+        # Thai comes from a server, about 1 s per request: ask for all of this
+        # sentence's parts at once instead of one after another.
+        fetching = {
+            i: pool.submit(thai, piece)
+            for i, (lang, piece) in enumerate(runs)
+            if lang == "th" and thai is not None
+        }
+        for i, (lang, piece) in enumerate(runs):
+            if lang == "th" and thai is None:
                 continue
-            audio = np.asarray(speak(piece), np.float32).reshape(-1)
+            audio = fetching[i].result() if lang == "th" else english(piece)
+            audio = np.asarray(audio, np.float32).reshape(-1)
             peak = float(np.abs(audio).max()) if audio.size else 0.0
             if peak > 0.95:  # Kokoro can exceed 1.0, which would distort
                 audio = audio * (0.95 / peak)
@@ -105,29 +115,50 @@ class AudioOutput:
         self._factory = stream_factory
         self._clock = clock
         self._last_callback = clock()
+        self._last_check = clock()
+        self._in_callback = False
+        self._glitches = 0
+        self._last_glitch = ""
         self._stream = None
         self._open()
 
     def _callback(self, outdata, frames, time_info, status) -> None:
         self._last_callback = self._clock()
+        if status:  # noted here, logged by check(): no file writes in the callback
+            self._glitches += 1
+            self._last_glitch = str(status)
+        self._in_callback = True
         try:
             outdata[:, 0] = self._read_frames(frames)
         except Exception:
             outdata.fill(0)
             log.exception("audio callback failed")
+        finally:
+            self._in_callback = False
 
     def _open(self) -> None:
         self._stream = self._factory(self._callback)
         self._last_callback = self._clock()
 
     def check(self) -> None:
-        stalled = (
-            self._get_state() == "playing"
-            and self._clock() - self._last_callback > STALL_SECONDS
-        )
-        if getattr(self._stream, "active", False) and not stalled:
+        now = self._clock()
+        since_check, self._last_check = now - self._last_check, now
+        silent_for = now - self._last_callback
+        if self._glitches:
+            log.warning("audio glitches: %d (last: %s)", self._glitches, self._last_glitch)
+            self._glitches = 0
+        stalled = self._get_state() == "playing" and silent_for > STALL_SECONDS
+        active = getattr(self._stream, "active", False)
+        if active and not stalled:
             return
-        log.warning("audio stream %s; reopening", "stalled" if stalled else "stopped")
+        # A late previous check means the whole process was frozen; a callback
+        # still running means it is stuck in our code; neither means the device.
+        log.warning(
+            "audio stream %s; reopening (no callback for %.1f s, stream active=%s, "
+            "callback running=%s, previous check %.1f s ago)",
+            "stalled" if stalled else "stopped",
+            silent_for, active, self._in_callback, since_check,
+        )
         try:
             self._stream.close()
         except Exception:
@@ -187,6 +218,7 @@ def run() -> None:
             samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=callback
         )
         stream.start()
+        log.info("audio output: %s", sd.query_devices(stream.device)["name"])
         return stream
 
     output = AudioOutput(player.read_frames, lambda: player.state, open_stream)

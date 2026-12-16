@@ -5,6 +5,7 @@ into Windows, when Niwat cannot be reached."""
 import asyncio
 import io
 import logging
+import threading
 import time
 from typing import Callable
 
@@ -91,8 +92,12 @@ def load_pattara(rate: int, speed: float) -> Speak | None:
         await reader.load_async(stream.size)
         return bytes(memoryview(reader.read_buffer(stream.size)))
 
+    one_at_a_time = threading.Lock()  # one synthesizer, several Thai parts
+
     def speak(text: str) -> np.ndarray:
-        return trim_silence(decode_audio(asyncio.run(wav_bytes(text)), rate), rate) * PATTARA_GAIN
+        with one_at_a_time:
+            data = asyncio.run(wav_bytes(text))
+        return trim_silence(decode_audio(data, rate), rate) * PATTARA_GAIN
 
     log.info("offline Thai voice: %s", voices[0].display_name)
     return speak
