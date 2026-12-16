@@ -20,7 +20,7 @@ MODEL_FILE = MODELS / "kokoro-v1.0.onnx"
 VOICES_FILE = MODELS / "voices-v1.0.bin"
 
 VOICE = "am_puck"
-SPEED = 1.0
+SPEED = 1.2  # speaking pace for every voice; 1.0 is normal
 LANG = "en-us"
 SAMPLE_RATE = 24000
 GAP_SECONDS = 0.2  # silence between sentences
@@ -179,7 +179,7 @@ def run() -> None:
     def english(text: str) -> np.ndarray:
         return kokoro.create(text, voice=VOICE, speed=SPEED, lang=LANG)[0]
 
-    synth = make_synth(english, load_thai_voice(SAMPLE_RATE), int(SAMPLE_RATE * GAP_SECONDS))
+    synth = make_synth(english, load_thai_voice(SAMPLE_RATE, SPEED), int(SAMPLE_RATE * GAP_SECONDS))
     player = Player(synth, SAMPLE_RATE)
 
     def open_stream(callback):

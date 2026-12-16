@@ -5,9 +5,11 @@ description = "Highlight text anywhere, press Win+Y, and hear it read aloud offl
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "edge-tts>=7.4.2",
     "kokoro-onnx",
     "numpy",
     "sounddevice",
+    "soundfile>=0.14.0",
     "winrt-runtime>=4.2.1",
     "winrt-windows-foundation>=4!10.0.28000.3231",
     "winrt-windows-foundation-collections>=4!10.0.28000.3231",
